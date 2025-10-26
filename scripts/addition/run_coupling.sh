@@ -9,10 +9,9 @@ norm_pos=pre_post
 act=gated-gelu
 lr=0.0001
 wd=0
-d_model=1024
+d_model=512
 d_ff=2048
 bs=1000
-
 
 #########
 ## For Printing Attention Matrices
@@ -30,11 +29,12 @@ bs=1000
 # bs=1000
 ###########
 
+## If using wandb, set the options --use_wandb and project_name=your_project_name
+
 n_layers=1
 n_heads=4
 d_kv=$((d_model/n_heads))
 python run_parallel.py \
-    --use_wandb \
     --group_name Addition_${n_train}_${n_test} \
     --exp_name coupledAbs_pad_revout_${n_layers}layers_${n_heads}heads \
     --seeds 0 1 2 \
@@ -42,7 +42,6 @@ python run_parallel.py \
     --devices 1 \
     --num_exp_per_device 3 \
     --overrides \
-        project_name='PositionCouplingRelative' \
         model.position_encoding_type=abs_learned \
         model.num_layers=$n_layers \
         model.num_heads=$n_heads \
@@ -82,7 +81,6 @@ n_layers=2
 n_heads=8
 d_kv=$((d_model/n_heads))
 python run_parallel.py \
-    --use_wandb \
     --group_name Addition_${n_train}_${n_test} \
     --exp_name coupledAbs_pad_revout_${n_layers}layers_${n_heads}heads \
     --seeds 0 1 2 \
@@ -90,7 +88,6 @@ python run_parallel.py \
     --devices 1 \
     --num_exp_per_device 2 \
     --overrides \
-        project_name='PositionCouplingRelative' \
         model.position_encoding_type=abs_learned \
         model.num_layers=$n_layers \
         model.num_heads=$n_heads \

@@ -24,13 +24,15 @@ def build_tokenizer(cfg):
     task_cfg = cfg.task
     symbol = task_cfg.symbol
     eos = task_cfg.eos
+    bos = task_cfg.get('bos', True)
     bos_to_eos = task_cfg.get('bos_to_eos', False)
     padding_max_length = task_cfg.get('padding_max_length', None)
 
     ## Vocabulary ##
     vocab = {PAD: 0, UNK: 1}
     if not eos: EOS = PAD
-    if bos_to_eos: BOS = EOS
+    if not bos: BOS = PAD
+    elif bos_to_eos: BOS = EOS
     if BOS == SpecialToken.bos: vocab[BOS] = len(vocab)
     if EOS == SpecialToken.eos: vocab[EOS] = len(vocab)
     vocab_str = task_cfg.get('vocab', None)
@@ -52,11 +54,15 @@ def build_tokenizer(cfg):
     tokenizer = Tokenizer(WordLevel(vocab=vocab, unk_token=SpecialToken.unk))
     tokenizer.pre_tokenizer = pre_tokenizers.Sequence([Whitespace()])
     tokenizer.add_special_tokens(list(set([PAD, UNK, BOS] + ([EOS] if eos else []))))
+    post_proc_template = "$A"
+    if bos: post_proc_template = f"{BOS} " + post_proc_template
+    if eos: post_proc_template = post_proc_template + f" {EOS}"
+    
     tokenizer.post_processor = TemplateProcessing(
-        single=f"{BOS} $A {EOS}" if eos else f"{BOS} $A",
+        single=post_proc_template,
         special_tokens=list(set(
-            [(BOS, tokenizer.token_to_id(BOS))] + \
-                ([(EOS, tokenizer.token_to_id(EOS))] if eos else [])
+            ([(BOS, tokenizer.token_to_id(BOS))] if bos else []) + \
+            ([(EOS, tokenizer.token_to_id(EOS))] if eos else [])
         ))
     )
     tokenizer.pad_token, tokenizer.pad_token_id = PAD, tokenizer.token_to_id(PAD)
@@ -104,8 +110,9 @@ def tokenize_for_decoder(
 
     # labels: it is -100 except for the label part of the sequence.
     # "tokenizer.eos_token == SpecialToken.eos" is equivalent to "cfg.task.eos == True"
+    exists_eos = tokenizer.eos_token==SpecialToken.eos
     concat_inputs = [
-        f"{inp}" + ("" if tokenizer.eos_token==SpecialToken.eos else " =") 
+        f"{inp}" + ("" if exists_eos else " =") 
         for inp in inputs
     ]
     input_ids = np.array([enc.ids for enc in tokenizer.encode_batch(concat_inputs)]) # enc.ids includes EOS tokens
@@ -124,6 +131,7 @@ def tokenize_for_decoder(
     # attention mask: 0 if out['input_ids'] == pad_token_id, otherwise 1
     out['attention_mask'] = np.where(out['input_ids'] != pad_token_id, 1, 0)
 
+    exists_bos = 1 if tokenizer.bos_token!=SpecialToken.pad else 0
     # position_ids
     if input_positions is not None and label_positions is not None:
         batchsize, total_length = out['input_ids'].shape
@@ -131,14 +139,14 @@ def tokenize_for_decoder(
             position_ids = np.zeros((batchsize, total_length), dtype=int)
             for b, (inp_pos, lab_pos) in enumerate(zip(input_positions, label_positions)):
                 pos = inp_pos + lab_pos
-                position_ids[b, 1:1+len(pos)] = np.array(pos, dtype=int)
+                position_ids[b, exists_bos:exists_bos+len(pos)] = np.array(pos, dtype=int)
         elif np.array(input_positions[0]).ndim == 2:  # multi dimensional position ids
             position_id_dim = len(input_positions[0])
             position_ids = np.zeros((position_id_dim, batchsize, total_length), dtype=int)
             for b, (inp_positions, lab_positions) in enumerate(zip(input_positions, label_positions)):
                 for d, (inp_pos, lab_pos) in enumerate(zip(inp_positions, lab_positions)):
                     pos = inp_pos + lab_pos
-                    position_ids[d, b, 1:1+len(pos)] = np.array(pos, dtype=int)
+                    position_ids[d, b, exists_bos:exists_bos+len(pos)] = np.array(pos, dtype=int)
         out['position_ids'] = position_ids
 
     if arr_type == 'torch':

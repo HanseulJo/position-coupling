@@ -18,45 +18,53 @@ d_model: 1024
 d_kv: 128
 d_ff: 2048
 num_layers: 6
-num_decoder_layers: null
+num_decoder_layers:
 num_heads: 8
 n_positions: 1024
+num_loops: 1
 
 ## Multi-level Position ID supports $##
-d_positions: null
-share_pe: null
+d_positions:
+share_pe:
 
 ## Relative Biases ##
-relative_attention_num_buckets: null
-relative_attention_max_distance: null
-logarithmic_rel_bias_scale_base: null
+relative_attention_num_buckets:
+relative_attention_max_distance:
+logarithmic_rel_bias_scale_base:
 
 ## RoPE ##
-rotary_dim: null
-rotary_base: null
-rope_theta: null
-partial_rotary_factor: null
-rope_head_dim: null
+rotary_dim:
+rotary_base:
+rope_theta:
+partial_rotary_factor:
+rope_head_dim:
 rope_scaling:
-  factor: null
-  attention_factor: null
-  beta_fast: null
-  beta_slow: null
+  factor:
+  attention_factor:
+  beta_fast:
+  beta_slow:
 
 ## Architecture Details ##
+attention_type:
 dropout_rate: 0.0
 classifier_dropout: 0.0
 normalization_layer: rmsnorm  # layernorm, t5layernorm, rmsnorm
-layer_norm_position: pre_post  # pre, post, pre_post
-layer_norm_epsilon: 0.000001
-initializer_factor: 1.0
-feed_forward_proj: gated-gelu  # relu, gelu, gated-relu, gated-gelu
+layer_norm_position: pre_post  # pre, post, pre_post, deepnorm_pre, deepnorm_post, deepnorm_pre_post.
+layer_norm_epsilon: 1e-12
+normalize_input: False
+initializer_factor: 1.0   # 0.02, 1.0. Use 0.02 with "normal".
+initialization_scheme: default  # normal, deepnorm_normal, deepnorm_straight, as-is, default.
+feed_forward_proj: gated-gelu  # relu, gelu, gated-relu, gated-gelu.
 is_encoder_decoder: False
-use_cache: True
+use_cache: False
+use_attention_bias: False
+pre_lm_layer:  # "ffn", "linear", null.
+pre_lm_adapter:  # "linear", null.
+use_labels: True
 
 ## Tempered Softmax ##
 tempered_softmax: False
-tempered_softmax_std: null
+tempered_softmax_std:
 
 ## Common config ##
 do_sample: False
@@ -66,3 +74,14 @@ num_beams: 1
 ## Save/Compile model or not ##
 save: True
 compile: True
+compile_local: False
+
+## Loss Reduction ##
+loss_reduction: mean
+
+## Progressive Training: see https://arxiv.org/pdf/2202.05826 ##
+progressive_alpha: 0.
+
+## Input injection ##
+injection_type:  # 'add', 'ffn', null
+injection_initial_type:  # 'embed', 'normal', 'zero', 'unit', null

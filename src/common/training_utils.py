@@ -2,7 +2,7 @@ import time
 import torch
 
 from src.model import DECODER_BASED, ENCODER_DECODER_BASED, CustomDecoderOnlyT5
-
+from copy import deepcopy
 
 def print_training_update(phase,
                           device,
@@ -38,18 +38,33 @@ def print_example(cfg, ctx, epoch, phase, tokenizer, dataset, model:CustomDecode
     else:
         raise ValueError(f"model_name: {cfg.model.model_name}")
     
-    max_length = 250
+    max_length = len(input_str) + len(label_str) + 10
     position_ids = None
     if input_positions is not None:
-        position_ids = [0] + input_positions + label_positions
-        position_ids += [0] * (max_length - len(position_ids))
-        position_ids = torch.LongTensor(position_ids).to(device)
+        if cfg.model.d_positions is None:
+            position_ids = [0] + input_positions + label_positions
+            position_ids += [0] * (max_length - len(position_ids))
+            position_ids = torch.LongTensor(position_ids)[None, :].to(device)
+        else:
+            input_positions = torch.tensor(input_positions).long()
+            label_positions = torch.tensor(label_positions).long()
+            position_ids = torch.cat([
+                torch.zeros((cfg.model.d_positions, 1), dtype=torch.long),
+                input_positions, label_positions,
+            ], dim=1)
+            position_ids = torch.cat([
+                position_ids,
+                torch.zeros((cfg.model.d_positions, max_length - position_ids.shape[1]), dtype=torch.long),
+            ], dim=1)[:, None, :].to(device)
 
     model_input = {
         'input_ids': input_ids,
         'position_ids': position_ids,
-        'max_length': max_length
+        'max_length': max_length,
+        'use_cache': True
     }
+    if verbose:
+        print("Generate Example from:", model_input)
     with ctx:
         model_output = model.generate(**model_input)
     decoded = tokenizer.decode_batch(model_output.cpu().tolist())[0]
@@ -63,11 +78,11 @@ def print_example(cfg, ctx, epoch, phase, tokenizer, dataset, model:CustomDecode
         raise ValueError(f"model_name: {cfg.model.model_name}")
     
     if verbose:
-        print("Epoch", epoch, 
-            "\nInput  :", input_str, 
-            "\nLabel  :", label_str, 
-            "\nModelOutput:", model_output, 
-            "\nDecoded:", decoded)
+        print("Phase/Epoch:", phase.upper(), epoch, 
+              "\nInput  :", input_str, 
+              "\nLabel  :", label_str, 
+              "\nModelOutput:", model_output, 
+              "\nDecoded:", decoded)
 
     return input_str, label_str, decoded, text
 
@@ -85,3 +100,48 @@ def print_2D(model_inputs, pred, id_0):
     print(prediction)
     print("Label:")
     print(label)
+
+
+def prepare_generation(model_inputs, tokenizer):
+    pad_token_id = tokenizer.pad_token_id
+    eq_token_id = tokenizer.token_to_id('=')
+    id_0 = tokenizer.token_to_id('0')
+
+    input_ids = model_inputs['input_ids']
+    labels = model_inputs['labels']
+    # attn_mask = model_inputs['attention_mask']
+    _, max_length = input_ids.size()
+    
+    # prepare query_ids: before '='
+    query_ids = []
+    for elem in input_ids:
+        query_ids.append(elem[:elem.eq(eq_token_id).nonzero().item()+1].tolist())
+    max_query_length = max(len(elem) for elem in query_ids)
+    # left-pad query_ids, prepare label_ids & prepare attn_mask_ids
+    label_ids = []
+    # attn_mask_ids = []
+    # for (i, elem), lab, att in zip(enumerate(query_ids), labels, attn_mask):
+    for (i, elem), lab in zip(enumerate(query_ids), labels):
+        pad_length = max_query_length - len(elem)
+        query_ids[i] = [pad_token_id] * pad_length + elem
+        lab = lab.tolist()
+        label_ids.append(lab[pad_length:] + lab[:pad_length])
+        # att = att.tolist()
+        # attn_mask_ids.append(att[pad_length:] + att[:pad_length])
+    # make prepared_inputs
+    prepared_inputs = {
+        'input_ids': torch.LongTensor(query_ids).to(input_ids.device),
+        'labels': torch.LongTensor(label_ids).to(input_ids.device),
+        # 'attention_mask': torch.LongTensor(attn_mask_ids).to(input_ids.device),
+        'max_length': max_length,
+        'use_cache': True
+    }
+    # print("Prepared input_ids:", torch.tensor(query_ids[2]).numpy() - id_0)
+    # label_ids_0 = [0 if l==-100 else l for l in label_ids[2]]
+    # print("Prepared labels:", torch.tensor(label_ids_0).numpy() - id_0)
+    # # print("Prepared attention_mask:", prepared_inputs['attention_mask'][2].cpu().numpy())
+    # print("Prepared max_length:", prepared_inputs['max_length'])
+    if 'position_ids' in model_inputs:
+        prepared_inputs['position_ids'] = model_inputs['position_ids']
+    return prepared_inputs
+

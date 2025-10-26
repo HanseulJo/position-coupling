@@ -6,6 +6,7 @@ device: cuda
 seed_data: 0
 seed: 0
 use_wandb: False
+dtype: bfloat16
 
 defaults:
 - _self_

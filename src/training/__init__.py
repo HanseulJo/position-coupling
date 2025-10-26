@@ -3,7 +3,7 @@ import numpy as np
 import torch
 
 
-from .optimization import get_custom_cosine_schedule_with_warmup, get_custom_linear_schedule_with_warmup
+from .optimization import get_custom_cosine_schedule_with_warmup, get_custom_linear_schedule_with_warmup, group_parameters
 
 def set_seed(seed: int, device_type='cuda'):
     """

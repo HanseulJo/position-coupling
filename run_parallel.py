@@ -1,10 +1,12 @@
 import argparse
 import copy
 from itertools import product
+import logging
 import multiprocessing as mp
 import run
 import time
 import os 
+import sys
 os.environ['PJRT_DEVICE'] = 'GPU'
 
 if __name__ == '__main__':
@@ -12,6 +14,7 @@ if __name__ == '__main__':
     parser.add_argument('--use_wandb', action='store_true')
     parser.add_argument('--config_path',    type=str,   default='./configs')
     parser.add_argument('--config_name',    type=str,   default='config')
+    parser.add_argument('--runner_name',    type=str,   default='run')
     parser.add_argument('--group_name', type=str, default='test')
     parser.add_argument('--exp_name',   type=str, default='test')
     parser.add_argument('--seeds',      type=int, default=[0],  nargs='*')
@@ -20,6 +23,13 @@ if __name__ == '__main__':
     parser.add_argument('--num_exp_per_device', type=int,   default=1)
     parser.add_argument('--overrides',  type=str, default=[],   nargs='*')
     args = vars(parser.parse_args())
+
+    stream_handler = logging.StreamHandler(sys.stdout)
+    log_formatter = logging.Formatter('[%(asctime)s] [%(levelname)s/%(processName)s] %(message)s')
+    stream_handler.setFormatter(log_formatter)
+    mp.log_to_stderr(logging.INFO)
+    log = mp.get_logger()
+    log.addHandler(stream_handler)
 
     runner = run.run
 
@@ -41,7 +51,7 @@ if __name__ == '__main__':
         exp['overrides'].append(f'use_wandb={use_wandb}')
         experiments.append(exp)
     
-    print(experiments)
+    # print(experiments)
     
     # run parallell experiments
     # https://docs.python.org/3.5/library/multiprocessing.html#contexts-and-start-methods
@@ -57,7 +67,7 @@ if __name__ == '__main__':
             for gpu_id, processes in process_dict.items():
                 for process in processes:
                     if not process.is_alive():
-                        print(f"Process {process.pid} on GPU {gpu_id} finished.")
+                        log.info(f"Process {process.pid} on GPU {gpu_id} finished.")
                         processes.remove(process)
                         if gpu_id not in available_gpus:
                             available_gpus.append(gpu_id)
@@ -76,7 +86,7 @@ if __name__ == '__main__':
         process = mp.Process(target=runner, args=(exp,))
         process.start()
         processes.append(process)
-        print(f"Process {process.pid} on GPU {gpu_id} started.")
+        log.info(f"Process {process.pid} on GPU {gpu_id} started.")
 
         # check if the GPU has reached its maximum number of processes
         if len(processes) == num_exp_per_device:

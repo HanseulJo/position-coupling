@@ -1,11 +1,15 @@
 import argparse
 import copy
 from itertools import product
+import logging
 import multiprocessing as mp
 import evaluate_model
 import evaluate_model_multiple_addition
 import evaluate_model_multiplication
+import evaluate_model_multiplication_crammed
 import evaluate_model_heatmap
+import evaluate_model_generative
+import sys
 import time
 import os 
 os.environ['PJRT_DEVICE'] = 'GPU'
@@ -26,6 +30,7 @@ if __name__ == '__main__':
     parser.add_argument('--max_n_digits_1',type=int,  default=30)
     parser.add_argument('--min_n_digits_2',  type=int,  default=1)
     parser.add_argument('--max_n_digits_2',  type=int,  default=30)
+    parser.add_argument('--step',     type=int,  default=1)
     parser.add_argument('--step_digits',     type=int,  default=1)
     parser.add_argument('--step_operands',   type=int,  default=1)
     parser.add_argument('--step_digits_1',     type=int,  default=1)
@@ -37,6 +42,13 @@ if __name__ == '__main__':
     parser.add_argument('--num_exp_per_device', type=int,   default=1)
     parser.add_argument('--overrides',  type=str, default=[],   nargs='*')
     args = vars(parser.parse_args())
+
+    stream_handler = logging.StreamHandler(sys.stdout)
+    log_formatter = logging.Formatter('[%(asctime)s] [%(levelname)s/%(processName)s] %(message)s')
+    stream_handler.setFormatter(log_formatter)
+    mp.log_to_stderr(logging.INFO)
+    log = mp.get_logger()
+    log.addHandler(stream_handler)
 
     runner = eval(args.pop('runner_name')).evaluate
 

@@ -1,4 +1,4 @@
-from .training_utils import print_example, print_training_update, print_2D
+from .training_utils import print_example, print_training_update, print_2D, prepare_generation
 
 from datetime import datetime
 

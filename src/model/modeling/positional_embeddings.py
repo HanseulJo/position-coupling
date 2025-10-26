@@ -4,16 +4,13 @@ from torch import nn
 from torch.nn import functional as F
 from transformers.modeling_rope_utils import ROPE_INIT_FUNCTIONS
 import logging
+import random
 
 logger = logging.getLogger(__name__)
 
 POSITION_ENCODING_REL_T5_BIAS = "t5_relative_bias"
 POSITION_ENCODING_REL_TRANSFORMER_XL = "transformer_xl_relative_encoding"
-POSITION_ENCODING_ROTARY_OLD = "rotary_old"
-POSITION_ENCODING_ROTARY_NEW = "rotary_new"
 POSITION_ENCODING_ROTARY_DEFAULT = "rotary_default"
-POSITION_ENCODING_ROTARY_DEFAULT_HIROPE = "rotary_default_hirope"
-POSITION_ENCODING_ROTARY_DEFAULT_MULTIROPE = "rotary_default_multirope"
 POSITION_ENCODING_ROTARY_LINEAR = "rotary_linear"
 POSITION_ENCODING_ROTARY_DYNAMIC = "rotary_dynamic"
 POSITION_ENCODING_ROTARY_YARN = "rotary_yarn"
@@ -22,10 +19,19 @@ POSITION_ENCODING_ROTARY_LLAMA3 = "rotary_llama3"
 POSITION_ENCODING_ABS_LEARNED = "abs_learned"
 POSITION_ENCODING_ABS_SINUSOID = "abs_sinusoid"
 POSITION_ENCODING_ALIBI = "alibi"
-POSITION_ENCODING_ALIBI_LEARNED = "alibi_learned"
 POSITION_ENCODING_NONE = "none"
 POSITION_ENCODING_FIRE = "fire"
 POSITION_ENCODING_COUPLED_REL_BIAS = "coupled_relative_bias"
+POSITION_ENCODING_ABACUS = "abacus"
+
+LIST_POSITION_ENCODING_ROTARY = [
+    POSITION_ENCODING_ROTARY_DEFAULT,
+    POSITION_ENCODING_ROTARY_LINEAR,
+    POSITION_ENCODING_ROTARY_DYNAMIC,
+    POSITION_ENCODING_ROTARY_YARN,
+    POSITION_ENCODING_ROTARY_LONGROPE,
+    POSITION_ENCODING_ROTARY_LLAMA3
+]
 
 def fixed_pos_embedding(x, seq_dim=1, seq_len=None):
     dim = x.shape[-1]
@@ -102,33 +108,6 @@ class FixedAbsolutePositionalEmbedding(nn.Module):
         return self.embed(position_ids.long())
 
 
-class FixedRotaryPositionalEmbedding(nn.Module):
-    def __init__(
-        self, rotary_dim: int, rotary_base: int = 10000, max_position: int = 16384
-    ):
-        super().__init__()
-        # This is an inverse frequency tensor
-        # Each dimension has a higher denominator than the previous one
-        # So, the frequency will be lower for higher dimensions
-        inv_freq = 1.0 / (
-            rotary_base ** (torch.arange(0, rotary_dim, 2).float() / rotary_dim)
-        )  # [rotary_dim/2]
-
-        # Now, we create frequencies for each position
-        t = torch.arange(max_position, device=inv_freq.device, dtype=inv_freq.dtype)
-        freqs = torch.einsum("i,j->ij", t, inv_freq)  # [max_position, rotary_dim/2]
-
-        sins = torch.sin(freqs)
-        coss = torch.cos(freqs)
-
-        emb = torch.cat([sins, coss], dim=-1)  # [max_position, rotary_dim]
-        self.embed = nn.Embedding.from_pretrained(emb, freeze=True)
-
-    def forward(self, position_ids: torch.Tensor):
-        return self.embed(position_ids.long())
-    
-
-
 def rotate_half(x):
     """Brought from `transformers.models.llama`.
     Rotates half the hidden dims of the input.
@@ -165,44 +144,15 @@ def apply_rotary_pos_emb(q, k, cos, sin, unsqueeze_dim=1):
     k_embed = (k * cos) + (rotate_half(k) * sin)
     return q_embed, k_embed
 
-def get_inv_freq_for_hierarchical_rope(inv_freq, d_positions, config):
-    division_ratios = list(getattr(config, 'division_ratios', [(i+1)/d_positions for i in range(d_positions)]))
-    rotary_dim_half = inv_freq.shape[0]
-    div = [0] + [round(ratio * rotary_dim_half) for ratio in division_ratios]
-    inv_freq = torch.block_diag(*(inv_freq[a:b] for a, b in zip(div[:-1], div[1:])))
-    return inv_freq
-
-def get_inv_freq_for_multidimensional_rope(inv_freq, d_positions, config):
-    division_ratios = list(getattr(config, 'division_ratios', [(i+1)/d_positions for i in range(d_positions)]))
-    rotary_dim_half = inv_freq.shape[0]
-    div = [0] + [round(ratio * rotary_dim_half) for ratio in division_ratios]
-    partitioned = [inv_freq[a:b] for a, b in zip(div[:-1], div[1:])]
-    inv_freq_list = []
-    for _ in range(d_positions):
-        inv_freq_list.append(torch.cat(partitioned))
-        partitioned = partitioned[-1:] + partitioned[:-1]  # cyclic rotation of partitioned chunks
-    inv_freq = torch.stack(inv_freq_list)
-    return inv_freq
-
-ROPE_MULTIPOS_FUNCTIONS = {
-    'hirope': get_inv_freq_for_hierarchical_rope,
-    'multirope': get_inv_freq_for_multidimensional_rope
-}
-
 class RotaryEmbedding(nn.Module):
     """Brought from `transformers.models.llama.LlamaRotaryEmbedding`."""
     def __init__(
         self,
         rope_type="default",
-        d_positions=None,
         config=None,
     ):
         super().__init__()
-        if len(rope_type.split('_')) == 2:
-            self.rope_type, self.multipos_type = rope_type.split('_')
-        else:
-            self.rope_type, self.multipos_type = rope_type, None
-        self.d_positions = d_positions
+        self.rope_type = rope_type
         self.max_seq_len_cached = config.n_positions
         self.original_max_seq_len = config.n_positions
 
@@ -210,10 +160,6 @@ class RotaryEmbedding(nn.Module):
         self.rope_init_fn = ROPE_INIT_FUNCTIONS[self.rope_type]
 
         inv_freq, self.attention_scaling = self.rope_init_fn(self.config)
-
-        if self.d_positions is not None and self.multipos_type is not None:
-            self.rope_multipos_fn = ROPE_MULTIPOS_FUNCTIONS[self.multipos_type]
-            inv_freq = self.rope_multipos_fn(inv_freq, self.d_positions, config)
 
         self.register_buffer("inv_freq", inv_freq, persistent=False)  # (rope_dim,) where rope_dim = int(config.head_dim * config.partial_rotary_factor)
         self.original_inv_freq = self.inv_freq
@@ -229,9 +175,6 @@ class RotaryEmbedding(nn.Module):
             inv_freq, self.attention_scaling = self.rope_init_fn(
                 self.config, device, seq_len=seq_len
             )
-            if self.d_positions is not None and self.multipos_type is not None:
-                self.rope_multipos_fn = ROPE_MULTIPOS_FUNCTIONS[self.multipos_type]
-                inv_freq = self.rope_multipos_fn(inv_freq, self.d_positions, self.config)
             self.register_buffer("inv_freq", inv_freq, persistent=False)  # TODO joao: may break with compilation
             self.max_seq_len_cached = seq_len
 
@@ -240,27 +183,21 @@ class RotaryEmbedding(nn.Module):
             self.max_seq_len_cached = self.original_max_seq_len
 
     @torch.no_grad()
-    def forward(self, position_ids):
+    def forward(self, hidden_states, position_ids):
         device = position_ids.device
         if "dynamic" in self.rope_type:
             self._dynamic_frequency_update(position_ids, device=device)
 
         # Core RoPE block
         batchsize = position_ids.shape[-2]
-        if self.d_positions is None:
-            inv_freq_expanded = self.inv_freq[None, :, None].float().to(device).expand(batchsize, -1, 1)
-            position_ids_expanded = position_ids[:, None, :].float()
-        else:
-            inv_freq_expanded = self.inv_freq[:, None, :, None].float().to(device).expand(-1, batchsize, -1, 1)
-            position_ids_expanded = position_ids[:, :, None, :].float()
+        inv_freq_expanded = self.inv_freq[None, :, None].float().to(device).expand(batchsize, -1, 1)
+        position_ids_expanded = position_ids[:, None, :].float()
+
         # Force float32 (see https://github.com/huggingface/transformers/pull/29285)
         device_type = device.type
         device_type = device_type if isinstance(device_type, str) and device_type != "mps" else "cpu"
         with torch.autocast(device_type=device_type, enabled=False):
             freqs = (inv_freq_expanded.float() @ position_ids_expanded.float()).transpose(-2, -1)  # outer product
-            if self.d_positions is not None:
-                assert freqs.ndim == 4
-                freqs = freqs.sum(0)
             emb = torch.cat((freqs, freqs), dim=-1)
             cos = emb.cos()
             sin = emb.sin()
@@ -272,61 +209,68 @@ class RotaryEmbedding(nn.Module):
         return cos, sin
     
 
-def build_alibi_tensor(
-    attention_mask: torch.Tensor, num_heads: int, dtype: torch.dtype
-) -> torch.Tensor:
-    """
-    Link to paper: https://arxiv.org/abs/2108.12409 Alibi tensor is not causal as the original paper mentions, it
-    relies on a translation invariance of softmax for quick implementation: with l being a tensor, and a fixed value
-    `softmax(l+a) = softmax(l)`. Based on
-    https://github.com/ofirpress/attention_with_linear_biases/blob/a35aaca144e0eb6b789dfcb46784c4b8e31b7983/fairseq/models/transformer.py#L742
-    TODO @thomasw21 this doesn't work as nicely due to the masking strategy, and so masking varies slightly.
-    Args:
-    Returns tensor shaped (batch_size * num_heads, 1, max_seq_len)
-        attention_mask (`torch.Tensor`):
-            Token-wise attention mask, this should be of shape (batch_size, max_seq_len).
-        num_heads (`int`, *required*):
-            number of heads
-        dtype (`torch.dtype`, *optional*, default=`torch.bfloat16`):
-            dtype of the output tensor
-    """
-    batch_size, seq_length = attention_mask.shape
-    closest_power_of_2 = 2 ** math.floor(math.log2(num_heads))
-    base = torch.tensor(
-        2 ** (-(2 ** -(math.log2(closest_power_of_2) - 3))),
-        device=attention_mask.device,
-        dtype=torch.float32,
-    )
-    powers = torch.arange(
-        1, 1 + closest_power_of_2, device=attention_mask.device, dtype=torch.int32
-    )
-    slopes = torch.pow(base, powers)
 
-    if closest_power_of_2 != num_heads:
-        extra_base = torch.tensor(
-            2 ** (-(2 ** -(math.log2(2 * closest_power_of_2) - 3))),
-            device=attention_mask.device,
-            dtype=torch.float32,
-        )
-        num_remaining_heads = min(closest_power_of_2, num_heads - closest_power_of_2)
-        extra_powers = torch.arange(
-            1,
-            1 + 2 * num_remaining_heads,
-            2,
-            device=attention_mask.device,
-            dtype=torch.int32,
-        )
-        slopes = torch.cat([slopes, torch.pow(extra_base, extra_powers)], dim=0)
+class ALiBi(nn.Module):
+    """
+    Attention with Linear Bias. https://arxiv.org/abs/2108.12409
+    The implementation detail is based on the source code of 'DAPE' (Data-Adaptive Positional Encoding).
+    """
+    def __init__(self, num_heads, scale: int = 1, d_position_id: int = 1):
+        super().__init__()
+        self.num_heads = num_heads
+        self.scale = scale
+        self.maxpos_cached = 0
+        self.d_position_id = d_position_id
 
-    # Note: alibi will added to the attention bias that will be applied to the query, key product of attention
-    # => therefore alibi will have to be of shape (batch_size, num_heads, query_length, key_length)
-    # => here we set (batch_size=1, num_heads=num_heads, query_length=1, key_length=max_length)
-    # => the query_length dimension will then be broadcasted correctly
-    # This is more or less identical to T5's relative position bias:
-    # https://github.com/huggingface/transformers/blob/f681437203baa7671de3174b0fa583c349d9d5e1/src/transformers/models/t5/modeling_t5.py#L527
-    arange_tensor = ((attention_mask.cumsum(dim=-1) - 1) * attention_mask)[:, None, :]
-    alibi = slopes[..., None] * arange_tensor
-    return alibi.reshape(batch_size * num_heads, 1, seq_length).to(dtype)
+        def get_slopes(n):
+            def get_slopes_power_of_2(n):
+                start = (2**(-2**-(math.log2(n)-3)))  # 2^(-8/n)
+                ratio = start
+                return [start*ratio**i*self.scale for i in range(n)]
+
+            if math.log2(n).is_integer():
+                return get_slopes_power_of_2(n)                   
+            else:                                                 
+                closest_power_of_2 = 2**math.floor(math.log2(n)) 
+                return get_slopes_power_of_2(closest_power_of_2) + get_slopes(2*closest_power_of_2)[0::2][:n-closest_power_of_2]
+
+        slopes = torch.Tensor(get_slopes(self.num_heads))
+        self.register_buffer("slopes", slopes)  # creates `self.slopes`, size: (num_heads, )
+
+    @torch.no_grad()
+    def forward(self, hidden_states, position_ids=None):
+        """
+        Args:
+            hidden_states (:obj:`torch.Tensor`): 
+                Hidden states of Transformer. The actual values are not used; only for types and sizes.
+                The size is `(bs, seq_len, dim)`.
+            position_ids (:obj:`torch.Tensor`, *optional*, defaults to be None):
+                Position IDs. The size is either `(bs, seq_len)` (if d_position_id==1) or `(bs, seq_len, d_position_id)` (otherwise).
+        
+        Returns:
+            :obj:`torch.Tensor`:
+                ALiBi bias of size `(bs or 1, num_heads, 1, seq_len)`.
+                Due to translation invariance of softmax, it is enough to compute ALiBi bias sequence (of length `seq_len`)
+                for each attention head. Thus, the attension score matrix's i-th row is `q_i @ K.T + slope * [0, 1, 2, ...]`.
+                In general, if `position_ids` is not None, the sequence `[0, 1, 2, ...]` can be replaced with `position_ids`.
+        """
+        seq_len = hidden_states.size(1)
+        device = position_ids.device
+        maxpos = seq_len if position_ids is None else position_ids.max()+1
+        if maxpos > self.maxpos_cached:
+            bias_cached = self.slopes[:, None].to(device) * torch.arange(maxpos).to(device)  # (num_heads, maxpos)
+            self.register_buffer("bias_cached", bias_cached)  # creates `self.bias_cached`
+            self.maxpos_cached = maxpos
+
+        if position_ids is None:
+            bias = self.bias_cached[None, :, None, :seq_len]  # (1, num_heads, 1, seq_len)
+            return bias - bias.max() # for numerical stability
+        else:
+            bias = self.bias_cached[:, position_ids].transpose(0,1)
+            if position_ids.ndim == 3:  # position_ids: (bs, seq_len, d_position_id) --> bias: (bs, num_heads, seq_len, d_position_id)
+                bias = bias.sum(-1)
+            bias = bias - bias.max()
+            return bias.unsqueeze(2) # (bs, num_heads, 1, seq_len)
 
 
 class FIRE(nn.Module):
@@ -380,3 +324,60 @@ class FIRE(nn.Module):
         position_bias = self.net(normalized_distance.unsqueeze(-1)) # (batch_size, query_length, key_length, num_heads)
 
         return position_bias.permute([0, 3, 1, 2]) # (batch_size, num_heads, query_length, key_length, num_heads)
+
+
+
+class Abacus(torch.nn.Module):
+    """Abacus Embeddings, learned emebddings resued for each digit"""
+
+    def __init__(self, embedding_dim, max_seq_length=1024, max_k=99, id_0=3):
+        super().__init__()
+        self.embedding = torch.nn.Embedding(max_seq_length, embedding_dim)
+        self.register_buffer("position_ids", torch.arange(max_seq_length).expand((1, -1)))
+        self.max_k = max_k # the max_k here by default is 99 as we add it on after istead of generate with it
+        self.id_0 = id_0  # token id matching to the digit token '0'
+
+    def helper(self, mask, device):
+        mask_shape = mask.shape
+        
+        # Create a shifted version of the mask to detect changes from 0 to 1
+        shifted_mask = torch.cat([torch.zeros((mask_shape[0], 1), device=device, dtype=mask.dtype), mask[:, :-1]], dim=1)
+        starts = (shifted_mask != mask) & mask
+        
+        # Generate IDs for each segment of 1s, processing row-wise
+        segment_ids = torch.cumsum(starts, dim=1)
+        
+        # Generate an index array row-wise
+        index = torch.arange(mask.size(1)).repeat(mask.size(0), 1).to(device)
+        
+        # Reset index at the start of each segment
+        reset_index = torch.zeros_like(mask).long()
+        second_term = index * starts.long()
+        reset_index = reset_index.scatter_add(1, segment_ids, second_term)
+        
+        # Calculate positions in segment
+        positions = index - reset_index.gather(1, segment_ids) + 1
+        
+        # Ensure only values within 1-segments are non-zero
+        result = positions * mask
+
+        return result
+
+    def forward(self, input_ids):
+        """This is a batch-first implementation"""
+        """
+        This is a batch-first implementation
+        designed to work with our tokenizers, for a more versatile implementation, look at the abacus.py file
+        sort tokenizer: '0': 4, '1': 5, '2': 6, '3': 7, '4': 8, '5': 9, '6': 10, '7': 11, '8': 12, '9': 13
+
+        {'0': 4, '1': 5, '2': 6, '3': 7, '4': 8, '5': 9, '6': 10, '7': 11, '8': 12, '9': 13, 'D': 14, ',': 15, ':': 16, '=': 17, ' ': 18, 'A': 19, 'B': 20, 'C': 21, 'E': 22, 'F': 23, 'G': 24, 'H': 25, 'I': 26, 'J': 27, 'K': 28, 'L': 29, 'M': 30, 'N': 31, 'O': 32, 'P': 33, 'Q': 34, 'R': 35, 'S': 36, 'T': 37, 'U': 38, 'V': 39, 'W': 40, 'X': 41, 'Y': 42, 'Z': 43, 'a': 44, 'b': 45, 'c': 46, 'd': 47, 'e': 48, 'f': 49, 'g': 50, 'h': 51, 'i': 52, 'j': 53, 'k': 54, 'l': 55, 'm': 56, 'n': 57, 'o': 58, 'p': 59, 'q': 60, 'r': 61, 's': 62, 't': 63, 'u': 64, 'v': 65, 'w': 66, 'y': 67, 'z': 68, '!': 69, '@': 70, '£': 71, '#': 72, '$': 73, '%': 74, '^': 75, '&': 76, '*': 77, '(': 78, ')': 79, '~': 80, '?': 81, '.': 82, '<': 83, '>': 84, '{': 85, '}': 86, '[': 87, ']': 88, ';': 89, '/': 90, '|': 91, 'β': 92, 'Γ': 93, 'Δ': 94, 'δ': 95, 'ε': 96, 'ζ': 97, 'η': 98, 'θ': 99, 'κ': 100, 'Λ': 101, 'λ': 102, 'μ': 103, 'Ξ': 104, 'ξ': 105, 'Π': 106, 'π': 107, 'Σ': 108, 'ς': 109, 'τ': 110, 'Φ': 111, 'φ': 112, 'χ': 113, 'Ψ': 114, 'ψ': 115, 'Ω': 116, 'ω': 117, '[PAD]': 0, '[UNK]': 1, '[BOS]': 2, '[EOS]': 3}
+        """
+        mask = (input_ids >= self.id_0) & (input_ids <= self.id_0 + 9)
+        output = self.helper(mask, input_ids.device)
+        
+        k=0
+        if self.training:
+            k = random.randint(0, self.max_k)
+            output[output>0] += k # as we already have ones in the tensor, the tensor values will be k+1
+
+        return self.embedding(output)

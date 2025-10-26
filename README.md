@@ -3,6 +3,7 @@
 Github repository for:
 * Hanseul Cho, Jaeyoung Cha, Pranjal Awasthi, Srinadh Bhojanapalli, Anupam Gupta, and Chulhee Yun. "Position Coupling: Improving Length Generalization of Arithmetic Transformers Using Task Structure." NeurIPS 2024. 🥳 [arxiv.org/abs/2405.20671](https://arxiv.org/abs/2405.20671)
 * Hanseul Cho, Jaeyoung Cha, Srinadh Bhojanapalli, and Chulhee Yun. "Arithmetic Transformers Can Length-Generalize in Both Operand Length and Count." arXiv preprint. [arxiv.org/abs/2410.15787](https://arxiv.org/abs/2410.15787)
+  * This paper proposes a new form of scratchpad, combined with a multi-level extension of Position Coupling, to achieve significant length generalization in (1) multi-operand integer addition task and (2) general MxN integer multiplication task!
 
 
 ## Citations
@@ -117,8 +118,9 @@ For more examples of running codes, please check `scripts/` directory.
 ├── attention_matrix.py     (only for `CustomT5DecoderOnly` model)
 ├── env.yaml                (Conda environment)
 ├── evaluate_model.py       (model evaluation)
-├── run.py
-├── run_parallel.py
+├── evaluate_model_parallel.py  (multiple model evaluations in parallel)
+├── run.py                  (MAIN TRAINING LOOP)
+├── run_parallel.py         (running multiple processes of `run.py` in parallel)
 ├── configs/
 │   ├── config.yaml
 │   ├── model/
@@ -149,7 +151,7 @@ For more examples of running codes, please check `scripts/` directory.
 │   ├── data/
 │   │   ├── __init__.py
 │   │   ├── arithmetic_dataset.py   (build dataset here)
-│   │   ├── common.py               (Parent class `ArithmeticDataset`)
+│   │   ├── common.py               (parent class `ArithmeticDataset` of all datasets)
 │   │   └── <TASK_NAME>.py          (addition, multiplication, ...)
 │   ├── evaluate/
 │   │   ├── __init__.py
@@ -160,7 +162,8 @@ For more examples of running codes, please check `scripts/` directory.
 │   │   └── modeling/
 │   │       ├── custom_gpt2.py
 │   │       ├── custom_t5_decoder_only.py   (our main model)
-│   │       └── positional_embeddings.py
+│   │       ├── positional_embeddings.py
+│   │       └── crammed_[...].py    (to reproduce some results by 'Abacus' paper)
 │   ├── tokenization/
 │   │   ├── __init__.py
 │   │   └── tokenization.py

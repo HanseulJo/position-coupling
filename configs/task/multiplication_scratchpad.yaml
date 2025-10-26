@@ -1,12 +1,13 @@
 symbol: '*'
 reverse_input: False
 reverse_output: True
-padding: True
+padding: False
 pad_token: '0'
 
 vocab: 0 1 2 3 4 5 6 7 8 9 * + > =
 eos: True
 bos_to_eos: True
+bos: True
 
 train:
   dataset_cls: MultiplicationScratchPadDataset
@@ -14,7 +15,7 @@ train:
   max_n_digits_1: 10
   min_n_digits_2: 1
   max_n_digits_2: 4
-  n_data: 100000
+  n_data: 1000000
 
 val:
   dataset_cls: MultiplicationScratchPadDataset
@@ -22,7 +23,7 @@ val:
   max_n_digits_1: 10
   min_n_digits_2: 1
   max_n_digits_2: 4
-  n_data: 10000
+  n_data: 100
 
 val_long_first:
   dataset_cls: MultiplicationScratchPadDataset
@@ -30,7 +31,7 @@ val_long_first:
   max_n_digits_1: 10
   min_n_digits_2: 5
   max_n_digits_2: 6
-  n_data: 10000
+  n_data: 100
 
 val_long_second:
   dataset_cls: MultiplicationScratchPadDataset
@@ -38,7 +39,7 @@ val_long_second:
   max_n_digits_1: 15
   min_n_digits_2: 1
   max_n_digits_2: 4
-  n_data: 10000
+  n_data: 100
 
 val_long:
   dataset_cls: MultiplicationScratchPadDataset
@@ -46,4 +47,4 @@ val_long:
   max_n_digits_1: 15
   min_n_digits_2: 5
   max_n_digits_2: 6
-  n_data: 10000
+  n_data: 100

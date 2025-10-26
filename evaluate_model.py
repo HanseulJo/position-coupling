@@ -9,9 +9,17 @@ import omegaconf
 import os
 import torch
 from tqdm import tqdm
+import transformers
 from transformers import set_seed
 from warnings import filterwarnings
 filterwarnings("ignore")
+transformers.logging.set_verbosity_debug()
+torch.autograd.set_detect_anomaly(True)
+
+from datetime import datetime
+import logging
+import multiprocessing as mp
+from omegaconf import OmegaConf
 
 from src.tokenization import build_tokenizer
 from src.data import build_dataset, build_loader
@@ -29,7 +37,7 @@ def evaluate(args):
     compile = args.compile
 
     # Hydra Compose
-    initialize(version_base=None, config_path=config_path) 
+    initialize(version_base=None, job_name='eval', config_path=config_path) 
     cfg = compose(config_name=config_name, overrides=overrides)
 
     # Bring model configs
@@ -38,26 +46,50 @@ def evaluate(args):
         dict_cfg = json.load(f)
     for k in dict_cfg['model']:
         cfg.model[k] = dict_cfg['model'][k]
-        # print(k, dict_cfg['model'][k], eval(f"cfg.model.{k}"))
+
+    now = datetime.now().strftime('%Y_%m_%d_%H_%M_%S_%f')
+    log_formatter = logging.Formatter('[%(asctime)s] [%(levelname)s/%(processName)s] %(message)s')
+    file_handler = logging.FileHandler(os.path.join(logging_path, f'EVAL_{now}.log'))
+    file_handler.setFormatter(log_formatter)
+    log = mp.get_logger()
+    log.addHandler(file_handler)
+    log.setLevel(logging.DEBUG)
+    log.info("-------------------------------------------")
+    log.info("------------- Evaluation Start ------------")
+    log.info("-------------------------------------------")
+    log.info(f"Logging path: {logging_path}")
+    log.info("Config:")
+    log.info(OmegaConf.to_yaml(cfg))
 
     # device
     if cfg.device=='cpu':
         device = torch.device('cpu')
         device_type = 'cpu'
     elif str(cfg.device).startswith('cuda:'):
+        # device = torch.device(cfg.device)
         os.environ["CUDA_VISIBLE_DEVICES"]= cfg.device.split(":")[-1]
         device = torch.device('cuda')
         device_type = 'cuda'
+    else:
+        device = torch.device('cuda')
+        device_type = 'cuda'
 
-    # Data type
-    dtype = 'bfloat16' if torch.cuda.is_bf16_supported() else 'float16'
+    # Data type & device
+    dtype = cfg.dtype
+    if dtype == 'bfloat16' and not torch.cuda.is_bf16_supported():
+        dtype = 'float16' #if not torch.cuda.is_bf16_supported() else 'bfloat16'
     ptdtype = {'float32': torch.float32, 'bfloat16': torch.bfloat16, 'float16': torch.float16}[dtype]
-    ctx = torch.cuda.amp.autocast(dtype=ptdtype) if device_type == 'cuda' else nullcontext()
+    if device_type == 'cuda':
+        ctx = torch.amp.autocast('cuda',dtype=ptdtype)
+        scaler = torch.amp.GradScaler('cuda',enabled=(dtype == 'float16'))
+    else:
+        ctx = nullcontext()
+        scaler = None
     
     # Training Misc
     model_name = cfg.model.model_name
     logging_path = f"log/{cfg.group_name}/{cfg.exp_name}/seed{cfg.seed}_seedData{cfg.seed_data}"
-    # print(logging_path)
+    # log.info(logging_path)
 
     # Tokenizer
     if "IndexHints" in cfg.task.train.dataset_cls:
@@ -80,18 +112,18 @@ def evaluate(args):
 
     # get pretrained model
     model_path = os.path.join(logging_path, f'last_{model_name}.pt')
-    if cfg.get('best', False):
-        print("Testing Best Model:", logging_path)
+    if cfg.get('best', False) or not os.path.exists(model_path):
+        log.info(f"Testing Best Model: {logging_path}")
         mode = 'best'
         model_path = os.path.join(logging_path, f'best_{model_name}.pt')
     if model_path.startswith(logging_path+'/last'):
-        print("Testing Last Model:", logging_path)
+        log.info(f"Testing Last Model: {logging_path}")
         mode = 'last'
-    if not os.path.exists(model_path):
-        print("No model exists... Returning...:", logging_path)
+    if not os.path.exists(os.path.join(model_path)):
+        log.info(f"No model exists... Returning...: {logging_path}")
         return
     # if os.path.exists(os.path.join(logging_path, f'performances_EVAL_{mode}.json')):
-    #     print("Evaluation is already done.:", logging_path)
+    #     log.info(f"Evaluation is already done.: {logging_path}")
     #     return
     model.load_state_dict(torch.load(model_path, map_location=device))
     model.eval()
@@ -120,7 +152,7 @@ def evaluate(args):
         except omegaconf.errors.ConfigAttributeError:
             cfg.task.val_long.min_n_len = n_digits
             cfg.task.val_long.max_n_len = n_digits
-        print(f"N={n_digits}")
+        log.info(f"N={n_digits}")
 
         # Random seed
         set_seed(seed=999)
@@ -141,6 +173,7 @@ def evaluate(args):
         if is_parity:
             parity_correct_sum = 0
         for batch_idx, model_inputs in enumerate(pbar):
+            model_inputs['loss_reduction'] = 'sum'
             if "IndexHints" in cfg.task.train.dataset_cls and cfg.task.get('hide_index_hints', False):
                 model_inputs['labels'] = torch.where(
                     torch.logical_and(model_inputs['labels'] >= id_index_hint_begin, 
@@ -153,9 +186,27 @@ def evaluate(args):
                 loss = model_output.loss.float().item()
             with torch.no_grad():
                 batchsize = len(model_inputs['input_ids'])
-                loss_sum += loss * batchsize
+                loss_sum += loss
                 logits = model_output.logits
                 pred = torch.argmax(logits, dim=-1)
+                if batch_idx == 0:
+                    logits = model_output.logits
+                    pred = torch.argmax(logits, dim=-1)
+                    d_positions = getattr(cfg.model, 'd_positions', None)
+                    if d_positions is None:
+                        inp = model_inputs['input_ids'][0]
+                        log.info(f"Input     : {inp[inp!=pad_token_id].cpu().numpy() - id_0}")
+                        if 'position_ids' in model_inputs:
+                            pos = model_inputs['position_ids'][0]
+                            log.info(f"Position  : {pos[inp!=pad_token_id].cpu().numpy()}", )
+                        if model_name in DECODER_BASED:
+                            lab = model_inputs['labels'][0, 1:]
+                            log.info(f"Prediction: {pred[0, :-1][lab != -100].cpu().numpy() - id_0}")
+                        else:
+                            lab = model_inputs['labels'][0]
+                            log.info(f"Prediction: {pred[0][lab != -100].cpu().numpy() - id_0}")
+                        log.info(f"Label     : {lab[lab != -100].cpu().numpy() - id_0}")
+
                 tokenwise_correct, num_tokens = get_tokenwise_accuracy(cfg, pred, model_inputs['labels'], pad_token_id, division=False)
                 instancewise_correct, _ = get_instancewise_accuracy(cfg, pred, model_inputs['labels'], pad_token_id, division=False)
                 answerwise_correct, _ = get_answerwise_accuracy(cfg, pred, model_inputs['labels'], eos_token_id=eos_token_id, sep_token_id=sep_token_id, division=False)
@@ -166,20 +217,20 @@ def evaluate(args):
                 if is_parity:
                     parity_correct, _ = get_parity_accuracy(cfg, pred, model_inputs['labels'], eos_token_id, division=False, return_arr=False)
                     parity_correct_sum += parity_correct.item()                    
-                pbar.set_description(f"Loss:{loss:.3g}"
+                pbar.set_description(f"Loss:{loss/num_tokens:.3g}"
                                      f" | TokenAcc:{tokenwise_correct/num_tokens:.3g}"
                                      f" | InstAcc:{instancewise_correct/batchsize:.3g}"
                                      f" | AnsAcc:{answerwise_correct/batchsize:.3g}" \
                                      + (f" | ParityAcc:{parity_correct/batchsize:.3g}" if is_parity else "")) 
         
         # Logging
-        loss_avg = loss_sum/len(dataset[phase])
+        loss_avg = loss_sum/num_tokens_sum
         tokenwise_accuracy_avg = (tokenwise_correct_sum/num_tokens_sum)
         instancewise_accuracy_avg = instancewise_correct_sum/len(dataset[phase])
         answerwise_accuracy_avg = answerwise_correct_sum/len(dataset[phase])
         if is_parity:
             parity_accuracy_avg = parity_correct_sum/len(dataset[phase])
-        print(f"seed({cfg.seed},{cfg.seed_data}) N={n_digits}"
+        log.info(f"seed({cfg.seed},{cfg.seed_data}) N={n_digits}"
               f" Loss {loss_avg:.6f}"
               f" TokenAcc {tokenwise_accuracy_avg:.6f}"
               f" InstAcc {instancewise_accuracy_avg:.6f}"

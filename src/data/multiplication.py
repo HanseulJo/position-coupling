@@ -163,7 +163,7 @@ class MultiplicationDataset(ArithmeticDataset):
             for n_digits in n_digits_arr:
                 # uniform sampling of a number
                 if n_digits == 1:
-                    num = torch.randint(0, 10, size=(1,)).item()
+                    num = torch.randint(1, 10, size=(1,)).item()
                 else:
                     num_arr = [torch.randint(1, 10, size=(1,)).item()] + torch.randint(0, 10, size=(n_digits-1,)).tolist()
                     num = int(''.join(map(str, num_arr)))
@@ -199,10 +199,12 @@ class MultiplicationDatasetWithCoupledPositions(MultiplicationDataset):
             pad_token='0',
             randomize=True,
             max_position=22,  # max_pos >= len(operand)+2 
+            zero_nondigit=False,
             **kwargs
         ):
         self.randomize = randomize
         self.max_position = max_position
+        self.zero_nondigit = zero_nondigit
         super().__init__(n_data, min_n_digits_1, max_n_digits_1, min_n_digits_2, max_n_digits_2, 
             reverse_input, reverse_output, padding, pad_token, **kwargs)
 
@@ -215,6 +217,10 @@ class MultiplicationDatasetWithCoupledPositions(MultiplicationDataset):
         input_positions = input_positions[1:] if self.reverse_input else input_positions[:-1]
         label_positions = list(range(start, start+len(labels)+1))[::1 if self.reverse_output else -1]
         if not self.reverse_output: label_positions = label_positions[-1:] + label_positions[:-1]
+        if self.zero_nondigit:
+            for a in numbers[:-1]:
+                input_positions[len(a)] = 0
+            label_positions[0] = 0
         # Put white spaces
         inputs = " ".join(inputs).replace('P', str(self.pad_token))
         labels = " ".join(labels).replace('P', str(self.pad_token))
@@ -255,7 +261,7 @@ class MultiplicationScratchPadDataset(ArithmeticDataset):
             for n_digits in n_digits_arr:
                 # uniform sampling of a number
                 if n_digits == 1:
-                    num = torch.randint(0, 10, size=(1,)).item()
+                    num = torch.randint(1, 10, size=(1,)).item()
                 else:
                     num_arr = [torch.randint(1, 10, size=(1,)).item()] + torch.randint(0, 10, size=(n_digits-1,)).tolist()
                     num = int(''.join(map(str, num_arr)))

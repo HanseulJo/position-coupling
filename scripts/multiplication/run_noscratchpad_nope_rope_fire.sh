@@ -45,7 +45,7 @@ python run_parallel.py \
         task=multiplication \
         task.reverse_input=False \
         task.reverse_output=True \
-        task.padding=True \
+        task.padding=False \
         task.train.min_n_digits_1=1 \
         task.train.max_n_digits_1=$n_train \
         task.train.min_n_digits_2=1 \
@@ -104,7 +104,7 @@ python run_parallel.py \
         task=multiplication \
         task.reverse_input=False \
         task.reverse_output=True \
-        task.padding=True \
+        task.padding=False \
         task.train.min_n_digits_1=1 \
         task.train.max_n_digits_1=$n_train \
         task.train.min_n_digits_2=1 \
@@ -161,7 +161,7 @@ python run_parallel.py \
         task=multiplication \
         task.reverse_input=False \
         task.reverse_output=True \
-        task.padding=True \
+        task.padding=False \
         task.train.min_n_digits_1=1 \
         task.train.max_n_digits_1=$n_train \
         task.train.min_n_digits_2=1 \

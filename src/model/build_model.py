@@ -9,10 +9,12 @@ import src.model as m
 
 CUSTOM_T5_DECODER_ONLY = "CustomT5DecoderOnly"
 CUSTOM_GPT2 = "CustomGPT2"
+CRAMMED_DEPTHRECCURENT = "CrammedDepthRecurrent"
 DECODER_BASED = [
     "GPT2",
     CUSTOM_T5_DECODER_ONLY,
     CUSTOM_GPT2,
+    CRAMMED_DEPTHRECCURENT,
 ]
 ENCODER_DECODER_BASED = [
     "BertEncoderDecoder",
@@ -89,7 +91,8 @@ def _build_custom_model_from_scratch(model_cfg, tokenizer, device):
         )
         model = m.CustomDecoderOnlyT5(
             config,
-            position_encoding_type=model_cfg.position_encoding_type
+            position_encoding_type=model_cfg.position_encoding_type,
+            tokenizer=tokenizer
         ).to(device)
     elif model_cfg.model_name == CUSTOM_GPT2:
         config = m.CustomGPT2Config(
@@ -99,12 +102,18 @@ def _build_custom_model_from_scratch(model_cfg, tokenizer, device):
             **model_cfg
         )
         model = m.CustomGPT2LMHeadModel(config).to(device)
+    elif model_cfg.model_name == CRAMMED_DEPTHRECCURENT:
+        model = m.construct_crammed_recurrent(
+            model_cfg,
+            vocab_size=tokenizer.get_vocab_size(),
+            equals_token=tokenizer.token_to_id('=')
+        ).to(device)
     return model
 
 
 def build_model_from_scratch(cfg, tokenizer, device):
     model_cfg = cfg.model
-    if model_cfg.model_name in [ CUSTOM_T5_DECODER_ONLY ]:
+    if model_cfg.model_name in [ CUSTOM_T5_DECODER_ONLY, CRAMMED_DEPTHRECCURENT ]:
         model = _build_custom_model_from_scratch(model_cfg, tokenizer, device)
     elif model_cfg.model_name in ENCODER_DECODER_BASED:
         model = _build_encoder_decoder_model_from_scratch(model_cfg, tokenizer, device)

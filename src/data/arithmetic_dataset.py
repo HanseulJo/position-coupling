@@ -1,5 +1,6 @@
 import os
 from functools import partial
+import multiprocessing as mp
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 from dotmap import DotMap
@@ -16,6 +17,7 @@ from src.data.copy import *
 from src.data.parity import *
 from src.data.minesweeper import *
 
+log = mp.get_logger()
 
 ## Build Dataset (train / val / val_long)
 def build_dataset(cfg, verbose=True):
@@ -31,18 +33,18 @@ def build_dataset(cfg, verbose=True):
     for k in phases:
         if k in common_task_cfg:
             common_task_cfg.pop(k)
-    if verbose: print("Preparing Dataset...")
+    if verbose: log.info("Preparing Dataset...")
     for phase in phases:
         if phase not in task_cfg:
             continue
-        if verbose: print(f"{phase}...")
+        if verbose: log.info(f"{phase}...")
         dataset_cls = eval(task_cfg[phase].pop('dataset_cls'))
         dataset[phase] = dataset_cls(
             operation=operation, 
             **task_cfg[phase],
             **common_task_cfg
         )
-    if verbose: print()
+    if verbose: log.info("")
     
     ## Store datasets ##
     data_path = f"./dataset/seed{cfg.seed_data}"
@@ -78,7 +80,6 @@ def build_loader(
         sampler=None, 
         num_workers=0, 
         arr_type='torch',
-        n_device=1
     ):
     if sampler is None:
         sampler = {}
@@ -90,7 +91,7 @@ def build_loader(
         loader[phase] = DataLoader(
             dataset[phase], 
             batch_size=(
-                cfg.training.batch_size_train // n_device
+                round(cfg.training.batch_size_train / cfg.training.gradient_accumulation_steps)
                 if phase == 'train' 
                 else cfg.training.batch_size_eval
             ), 

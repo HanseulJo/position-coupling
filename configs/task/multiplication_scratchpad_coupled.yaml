@@ -1,14 +1,16 @@
 symbol: '*'
 reverse_input: False
 reverse_output: True
-padding: True
+padding: False
 pad_token: '0'
 max_position_digits: 20
 max_position_operands: 10
 
+
 vocab: 0 1 2 3 4 5 6 7 8 9 * + > =
 eos: True
 bos_to_eos: True
+bos: True
 
 train:
   dataset_cls: MultiplicationScratchPadDatasetWithCoupledPositions
@@ -25,7 +27,7 @@ val:
   max_n_digits_1: 10
   min_n_digits_2: 1
   max_n_digits_2: 4
-  n_data: 10000
+  n_data: 100
   randomize: False
 
 val_long_first:
@@ -34,7 +36,7 @@ val_long_first:
   max_n_digits_1: 10
   min_n_digits_2: 5
   max_n_digits_2: 6
-  n_data: 10000
+  n_data: 100
   randomize: False
 
 val_long_second:
@@ -43,7 +45,7 @@ val_long_second:
   max_n_digits_1: 15
   min_n_digits_2: 1
   max_n_digits_2: 4
-  n_data: 10000
+  n_data: 100
   randomize: False
 
 val_long:
@@ -52,5 +54,5 @@ val_long:
   max_n_digits_1: 15
   min_n_digits_2: 5
   max_n_digits_2: 6
-  n_data: 10000
+  n_data: 100
   randomize: False
